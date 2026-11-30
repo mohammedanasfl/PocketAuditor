@@ -1,8 +1,9 @@
 name: Scheduled jobs
 
-# Calls the bot's cron endpoints on Render, and pings it so the free plan
-# doesn't fall asleep (Render sleeps a free service after 15 minutes without
-# traffic; one always-awake service fits in the free 750 hours a month).
+# Calls the bot's cron endpoints on Render. It also pings /health, but GitHub
+# runs frequent schedules late or skips them (often hours apart), so this is
+# NOT enough to keep the free Render service awake — use a free uptime
+# monitor for that (docs/DEPLOY_RENDER.md, "Keep it awake").
 #
 # Needs two repository secrets (Settings → Secrets and variables → Actions):
 #   APP_URL      e.g. https://pocketauditor.onrender.com
@@ -10,7 +11,7 @@ name: Scheduled jobs
 # Times are UTC: 03:00 UTC = 08:30 in India.
 on:
   schedule:
-    - cron: "*/10 * * * *" # keep-alive ping
+    - cron: "*/10 * * * *" # extra ping (best effort — see the note above)
     - cron: "0 3 * * *" # daily: budget alerts + salary/money alerts
     - cron: "0 4 * * 1" # Mondays: reconcile anything pending + weekly digest
     - cron: "0 5 1 * *" # 1st of the month: monthly audit
@@ -42,15 +43,16 @@ jobs:
           if [ "$endpoints" = "ping" ]; then endpoints=""; fi
           echo "endpoints=$endpoints" >> "$GITHUB_OUTPUT"
 
-      - name: Stop here if the secrets aren't set yet
+      - name: Check the secrets are set
         id: configured
         run: |
           if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
-            echo "::notice::APP_URL / CRON_SECRET secrets not set — nothing to call yet."
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ok=true" >> "$GITHUB_OUTPUT"
+            # Fail loudly (GitHub emails you) — a silent skip means no alerts
+            # and no audit, which is worse than a red run.
+            echo "::error::Add the APP_URL and CRON_SECRET repository secrets (Settings → Secrets and variables → Actions)."
+            exit 1
           fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
 
       - name: Wake the app (can take ~1 minute on the free plan)
         if: steps.configured.outputs.ok == 'true'

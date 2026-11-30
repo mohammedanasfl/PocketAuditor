@@ -233,3 +233,17 @@ def test_send_weekly_digest_endpoint_rejects_everything_when_no_cron_secret_conf
 
     response = client.post("/send-weekly-digest", headers={"X-Cron-Secret": "anything"})
     assert response.status_code == 401
+
+
+def test_health_answers_get_and_head_for_uptime_monitors():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.routes import router
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    assert client.get("/health").json() == {"status": "ok"}
+    assert client.head("/health").status_code == 200
+    assert client.head("/").status_code == 200
