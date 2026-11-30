@@ -86,6 +86,19 @@ The rest of this guide is for a **fresh** setup.
 | Mondays 09:30 | reconcile anything pending, weekly digest |
 | 1st of the month 10:30 | monthly audit |
 
+## Keep it awake (free uptime monitor)
+
+GitHub's scheduler runs "every 10 minutes" jobs late or skips them (often
+hours apart), so it can't keep Render awake on its own. Use a free uptime
+monitor (no credit card) to call `/health` every 5 minutes:
+
+1. Sign up at https://uptimerobot.com (free).
+2. **Add New Monitor** → type **HTTP(s)** → URL
+   `https://<your-service>.onrender.com/health` → interval **5 minutes** → Create.
+
+(https://cron-job.org works the same way.) One always-awake free service
+uses ~744 of Render's 750 free hours a month, so it fits.
+
 ## 4. Try it
 
 In Telegram, send your bot:

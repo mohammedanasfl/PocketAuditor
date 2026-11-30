@@ -63,7 +63,11 @@ def _verify_cron_secret(x_cron_secret: str | None = Header(default=None)) -> Non
         raise HTTPException(status_code=401, detail="invalid cron secret")
 
 
-@router.get("/health")
+# GET and HEAD: free uptime monitors (UptimeRobot, cron-job.org) often send
+# HEAD requests to keep a sleeping free server awake. "/" answers too, so
+# Render's own probe of the homepage doesn't log a 404.
+@router.api_route("/health", methods=["GET", "HEAD"])
+@router.api_route("/", methods=["GET", "HEAD"])
 async def health() -> dict:
     return {"status": "ok"}
 
