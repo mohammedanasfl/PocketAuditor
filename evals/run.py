@@ -263,7 +263,7 @@ def write_report(suite: str, engine: str, provider_name: str, model: str | None,
 async def main() -> None:
     parser = argparse.ArgumentParser(description="Run an eval suite.")
     parser.add_argument("--suite", choices=["parser", "reconcile"], required=True)
-    parser.add_argument("--provider", default="none", help="none | gemini | claude")
+    parser.add_argument("--provider", default="none", help="none | gemini | groq | claude")
     parser.add_argument("--model", default=None, help="model id (defaults to LLM_MODEL from .env)")
     parser.add_argument("--engine", default="pipeline", choices=sorted(ENGINES))
     parser.add_argument(

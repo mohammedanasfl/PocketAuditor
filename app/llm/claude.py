@@ -17,6 +17,7 @@ from app.llm.base import (
     LLMDecisionError,
     ToolCall,
     ToolSpec,
+    is_retryable_status,
     sanitize_schema_for_llm,
 )
 from app.llm.prompts import (
@@ -73,7 +74,7 @@ class ClaudeProvider:
         except anthropic.APIError as exc:
             # Network errors, rate limits, 5xx — callers only ever handle
             # LLMDecisionError, so never let an SDK exception escape.
-            raise LLMDecisionError(f"Claude request failed: {exc}") from exc
+            raise LLMDecisionError(f"Claude request failed: {exc}", retryable=_is_retryable(exc)) from exc
         for block in response.content:
             if block.type == "text":
                 return block.text
@@ -182,7 +183,7 @@ class ClaudeProvider:
                 tools=claude_tools,  # type: ignore[arg-type]
             )
         except anthropic.APIError as exc:
-            raise LLMDecisionError(f"Claude request failed: {exc}") from exc
+            raise LLMDecisionError(f"Claude request failed: {exc}", retryable=_is_retryable(exc)) from exc
 
         text_parts: list[str] = []
         tool_calls: list[ToolCall] = []
@@ -202,6 +203,13 @@ class ClaudeProvider:
             output_tokens=response.usage.output_tokens,
             raw=raw_blocks,
         )
+
+
+def _is_retryable(exc: anthropic.APIError) -> bool:
+    """Connection problems and 429/5xx are temporary."""
+    if isinstance(exc, anthropic.APIConnectionError):  # includes timeouts
+        return True
+    return is_retryable_status(getattr(exc, "status_code", None))
 
 
 def _to_claude_messages(messages: list[ChatMessage]) -> list[dict]:

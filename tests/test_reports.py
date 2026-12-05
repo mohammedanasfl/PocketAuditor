@@ -26,7 +26,10 @@ async def _make_expense(session, user: User, *, amount: str, txn_date: date) -> 
 
 async def test_spend_summary_buckets_by_period(db_session):
     user = await _make_user(db_session)
-    today = date.today()
+    # A fixed mid-month Thursday: with the real date.today(), the day before
+    # the month started could fall inside the current week (e.g. a week
+    # starting on 30 Nov) and the test failed on those days.
+    today = date(2026, 8, 20)
     week_start = today - timedelta(days=today.weekday())
     month_start = today.replace(day=1)
     year_start = today.replace(month=1, day=1)
@@ -55,7 +58,7 @@ async def test_spend_summary_buckets_by_period(db_session):
     await _make_expense(db_session, user, amount="10.00", txn_date=year_start - timedelta(days=1))
     expected_total = expected_year + Decimal("10.00")
 
-    summary = await get_spend_summary(db_session, user.id)
+    summary = await get_spend_summary(db_session, user.id, today=today)
 
     assert summary.week == expected_week
     assert summary.month == expected_month

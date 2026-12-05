@@ -142,7 +142,14 @@ calling (`chat_with_tools`), each provider converts our own message types to
 its SDK format; Gemini's reply `Content` is sent back unchanged on the next
 turn (`AssistantTurn.raw`) because Gemini 3.x attaches thought signatures that
 must be returned as-is. Every SDK/network error must surface as
-`LLMDecisionError` — callers never handle vendor exceptions.
+`LLMDecisionError` — callers never handle vendor exceptions. `LLMDecisionError.retryable` marks
+temporary errors (429/5xx/network). `app/llm/fallback.py:FallbackProvider`
+(built by `factory.get_provider` when `LLM_FALLBACK_PROVIDER` differs from
+`LLM_PROVIDER`) retries a retryable error once, then moves to the backup
+provider — for agent runs only at the first model call (`AssistantTurn.provider_name`
+pins the rest of the run). A third provider, `app/llm/groq.py` (Groq's
+OpenAI-compatible API over plain httpx, default model `openai/gpt-oss-120b`,
+no photo support), is the default backup.
 
 ### The decision loop enforces its own conservatism — it doesn't trust the prompt
 

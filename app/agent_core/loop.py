@@ -95,6 +95,7 @@ async def run_agent(
     run_started = time.perf_counter()
     status = "stopped"  # changed below if the run ends normally
     final_text = ""
+    served_by = None  # which provider answered, when a fallback chain is used
 
     for _ in range(settings.agent_max_steps):
         started = time.perf_counter()
@@ -123,6 +124,7 @@ async def run_agent(
             )
         )
         messages.append(ChatMessage(role="assistant", turn=turn))
+        served_by = turn.provider_name or served_by
 
         if not turn.tool_calls:
             status = "done"
@@ -155,6 +157,8 @@ async def run_agent(
     saved_run = await session.get(AgentRun, run_id)
     assert saved_run is not None
     saved_run.status = status
+    if served_by is not None and served_by != settings.llm_provider:
+        saved_run.model = f"{served_by} (fallback)"  # the backup provider answered this run
     saved_run.final_text = final_text
     saved_run.steps = len(steps)
     saved_run.input_tokens = input_tokens

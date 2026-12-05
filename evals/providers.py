@@ -106,7 +106,7 @@ class CountingProvider:
 
 
 def make_provider(name: str, model: str | None) -> LLMProvider:
-    """'none', 'gemini' or 'claude'. Real providers read their API key from
+    """'none', 'gemini', 'groq' or 'claude'. Real providers read their API key from
     the normal settings (.env)."""
     if name == "none":
         return NoLLMProvider()
@@ -118,4 +118,8 @@ def make_provider(name: str, model: str | None) -> LLMProvider:
         from app.llm.claude import ClaudeProvider
 
         return ClaudeProvider(model=model)
+    if name == "groq":
+        from app.llm.groq import GroqProvider
+
+        return GroqProvider(model=model)
     raise ValueError(f"unknown provider {name!r} (use none, gemini or claude)")

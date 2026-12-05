@@ -31,6 +31,8 @@ over the same Telegram bot (each registers its own webhook). Instead:
    | `GEMINI_API_KEY` | your key (if not already set) |
    | `TIMEZONE` | `Asia/Kolkata` |
    | `RUN_MODE` | `webhook` |
+   | `LLM_FALLBACK_PROVIDER` | `groq` (backup when Gemini fails — optional) |
+   | `GROQ_API_KEY` | your key from console.groq.com (only with the backup) |
    | `TELEGRAM_WEBHOOK_SECRET` | keep your existing one (letters, digits, `-`, `_` only) |
    | `CRON_SECRET` | keep your existing one, or set a random value |
 

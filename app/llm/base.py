@@ -15,7 +15,24 @@ from app.schemas import AuditReport, ExtractedReceipt, LLMExtraction, MatchDecis
 
 class LLMDecisionError(RuntimeError):
     """Raised when a provider cannot produce a schema-valid response, even
-    after its retry budget (if any) is exhausted."""
+    after its retry budget (if any) is exhausted.
+
+    `retryable` is True for temporary problems worth one more try on the
+    same provider (rate limit 429, overloaded 503, network errors). Any
+    error — retryable or not — lets the fallback chain move on to the next
+    provider (app/llm/fallback.py)."""
+
+    def __init__(self, message: str, *, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+
+
+# HTTP status codes that mean "try again in a moment".
+_RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
+
+
+def is_retryable_status(status_code: int | None) -> bool:
+    return status_code in _RETRYABLE_STATUS_CODES
 
 
 # --- Tool calling (used by the agent loop in app/agent_core/) ---------------
@@ -55,6 +72,9 @@ class AssistantTurn:
     input_tokens: int = 0
     output_tokens: int = 0
     raw: Any = None
+    # Set by the fallback chain: which provider produced this turn, so the
+    # rest of the agent run stays with it (app/llm/fallback.py).
+    provider_name: str | None = None
 
 
 @dataclass

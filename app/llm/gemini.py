@@ -24,6 +24,7 @@ from app.llm.base import (
     LLMDecisionError,
     ToolCall,
     ToolSpec,
+    is_retryable_status,
     sanitize_schema_for_llm,
 )
 from app.llm.prompts import (
@@ -70,7 +71,7 @@ class GeminiProvider:
         except (genai_errors.APIError, httpx.HTTPError) as exc:
             # Rate limits, 5xx, bad key — callers only ever handle
             # LLMDecisionError, so never let an SDK exception escape.
-            raise LLMDecisionError(f"Gemini request failed: {exc}") from exc
+            raise LLMDecisionError(f"Gemini request failed: {exc}", retryable=_is_retryable(exc)) from exc
         if response.text is None:
             raise LLMDecisionError("Gemini returned no text content (likely blocked or truncated)")
         return response.text
@@ -181,7 +182,7 @@ class GeminiProvider:
                 ),
             )
         except (genai_errors.APIError, httpx.HTTPError) as exc:
-            raise LLMDecisionError(f"Gemini request failed: {exc}") from exc
+            raise LLMDecisionError(f"Gemini request failed: {exc}", retryable=_is_retryable(exc)) from exc
 
         if not response.candidates or response.candidates[0].content is None:
             raise LLMDecisionError("Gemini returned no content (likely blocked)")
@@ -209,6 +210,14 @@ class GeminiProvider:
             output_tokens=((usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0)) if usage else 0,
             raw=content,
         )
+
+
+def _is_retryable(exc: Exception) -> bool:
+    """Network errors and 429/5xx are temporary; anything else (bad key,
+    unsupported location, invalid request) won't fix itself on a retry."""
+    if isinstance(exc, httpx.HTTPError):
+        return True
+    return is_retryable_status(getattr(exc, "code", None))
 
 
 def _to_gemini_contents(messages: list[ChatMessage]) -> list[types.Content]:

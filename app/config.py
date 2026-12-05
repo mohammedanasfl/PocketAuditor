@@ -37,10 +37,17 @@ class Settings(BaseSettings):
     # --- LLM provider -----------------------------------------------------
     # Gemini 3.5 Flash-Lite for both local development and production (see
     # docs/AGENT_DESIGN.md §6). Claude is kept only to compare in the evals.
-    llm_provider: Literal["gemini", "claude"] = "gemini"
+    llm_provider: Literal["gemini", "groq", "claude"] = "gemini"
     llm_model: str = "gemini-3.5-flash-lite"
+    # Backup provider: tried when the main one fails (after one retry for a
+    # temporary error). Empty = no backup. See app/llm/fallback.py.
+    llm_fallback_provider: Literal["gemini", "groq", "claude"] | None = None
+    llm_fallback_model: str | None = None  # empty = that provider's default model
+    llm_retry_delay_seconds: float = 2.0  # wait before retrying a 429/503
     anthropic_api_key: str | None = None
     gemini_api_key: str | None = None
+    groq_api_key: str | None = None
+    groq_model: str = "openai/gpt-oss-120b"
 
     # --- Agent behaviour --------------------------------------------------
     confidence_threshold: float = 0.75
@@ -86,6 +93,12 @@ class Settings(BaseSettings):
     # Telegram on startup. Render sets RENDER_EXTERNAL_URL automatically, so
     # on Render nothing needs to be configured.
     public_url: str | None = Field(default=None, validation_alias=AliasChoices("PUBLIC_URL", "RENDER_EXTERNAL_URL"))
+
+    @field_validator("llm_fallback_provider", "llm_fallback_model", mode="before")
+    @classmethod
+    def _empty_means_none(cls, value: object) -> object:
+        """LLM_FALLBACK_PROVIDER= (empty) in .env means "no backup"."""
+        return None if value == "" else value
 
     @field_validator("timezone")
     @classmethod

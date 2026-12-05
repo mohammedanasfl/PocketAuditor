@@ -189,11 +189,21 @@ Step-by-step guide: [`docs/DEPLOY_RENDER.md`](docs/DEPLOY_RENDER.md).
 
 ## Choosing an LLM provider
 
-| | `LLM_PROVIDER=gemini` (default) | `LLM_PROVIDER=claude` |
-|---|---|---|
-| Use | Local development **and** production | Only to compare in the evals |
-| Model | `gemini-3.5-flash-lite` | e.g. `claude-sonnet-5` |
-| Key | `GEMINI_API_KEY` | `ANTHROPIC_API_KEY` |
+| | `gemini` (default main) | `groq` (default backup) | `claude` |
+|---|---|---|---|
+| Use | Local development **and** production | Backup when Gemini fails | Only to compare in the evals |
+| Model | `gemini-3.5-flash-lite` | `openai/gpt-oss-120b` | e.g. `claude-sonnet-5` |
+| Key | `GEMINI_API_KEY` | `GROQ_API_KEY` (free) | `ANTHROPIC_API_KEY` |
+
+**Fallback chain** (`app/llm/fallback.py`): with `LLM_FALLBACK_PROVIDER=groq`,
+a call that fails on Gemini is retried once if the error is temporary
+(429/503/network), then sent to Groq; if Groq fails too, the usual
+`LLMDecisionError` handling applies (transaction stays pending, chat says
+"try again"). Each provider is tried at most twice, so it never loops. An
+agent run switches provider only at its first model call — Gemini's hidden
+thought signatures can't be continued by another provider — and traces
+record `groq (fallback)` when the backup answered. Groq doesn't read receipt
+photos; those stay on Gemini.
 
 Both implement every `LLMProvider` method, including `chat_with_tools` for
 the agent. Any SDK or network error becomes `LLMDecisionError`, which the
