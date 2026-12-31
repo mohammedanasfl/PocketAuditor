@@ -225,6 +225,17 @@ with `set_budget`, `recategorize_expense`, `log_cash_expense`,
 and runs only after you tap Yes. It remembers the last 10 messages, so
 follow-ups like "and last week?" work.
 
+Lists and totals come with a **table built in code** (`app/agent_core/tables.py`),
+in the right order; the model only writes the sentence above it:
+
+| You ask about | Table |
+|---|---|
+| single expenses ("last 5 spends", "biggest this month") | date, item, category, amount, total |
+| spending in a period | total per category, biggest first |
+| money left | salary, savings, spent, money left |
+| balance for a period | income, spent, difference |
+| budgets | spent and limit per category |
+
 Limits (in `.env`): `AGENT_MAX_STEPS=8`, `AGENT_MAX_TOKENS_PER_RUN=40000`,
 `AGENT_MAX_RUNS_PER_DAY=200`. Inspect a run with SQL:
 
