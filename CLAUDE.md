@@ -325,6 +325,17 @@ claim their row with one conditional `UPDATE ... WHERE status = 'open'/'waiting'
 and act only if exactly one row changed — webhook updates run concurrently,
 so a double tap must not apply twice.
 
+### An early salary counts for the next month
+
+A salary that arrives in the last `settings.early_salary_days` (5) days of a
+month is saved dated the 1st of the next month, and so is a `Savings` expense
+made after it (`app/salary_month.py`; used wherever an `Expense` or salary
+`Income` is created). Otherwise "30 Nov" and "30 Dec" salaries both land
+around December and the audit doubles the income. The `transactions` row keeps
+the bank's real date. A profile payday after the 1st turns this off, because
+`plan_period` already handles it. Rows can therefore be dated a few days
+ahead, so every income total needs an end date.
+
 ### `Savings` is a category, not a ledger — one flag, several call sites
 
 `app/categories.py:SAVINGS_CATEGORY`/`is_savings_category()` mark money moved

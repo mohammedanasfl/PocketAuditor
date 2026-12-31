@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.merchant_memory import remember_merchant_category
 from app.models import Expense, ReconciliationRun, Transaction
+from app.salary_month import expense_date
 from app.timeutil import local_today
 
 logger = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ async def log_manual_expense(
         category=category,
         merchant=None,
         notes=notes,
-        txn_date=local_today(),
+        txn_date=await expense_date(session, user_id, category, local_today()),
         created_via="manual",
     )
     session.add(expense)
@@ -80,7 +81,7 @@ async def resolve_ask_user_answer(
         amount=txn.amount,
         category=category,
         merchant=txn.merchant,
-        txn_date=txn.txn_date,
+        txn_date=await expense_date(session, run.user_id, category, txn.txn_date),
         linked_transaction_id=txn.id,
         created_via="manual",
     )

@@ -27,6 +27,7 @@ from app.llm.base import LLMDecisionError, LLMProvider
 from app.models import Expense, Income, Transaction, User
 from app.parser import ParseError, parse_sms
 from app.salary import get_salary_profile
+from app.salary_month import expense_date, income_date
 from app.savings import (
     SAVINGS_WITHDRAWAL,
     income_kind,
@@ -61,8 +62,10 @@ async def _sms_already_saved(session: AsyncSession, user_id: UUID, raw_text: str
 
 async def _save_savings_transfer(
     session: AsyncSession, user: User, raw_text: str, amount: Decimal, txn_date: date
-) -> None:
-    """Save the SMS as an already-processed transaction plus a Savings expense."""
+) -> date:
+    """Save the SMS as an already-processed transaction plus a Savings expense.
+    Returns the date the expense counts under (see app/salary_month.py)."""
+    counted_date = await expense_date(session, user.id, SAVINGS_CATEGORY, txn_date)
     txn = Transaction(
         user_id=user.id,
         raw_text=raw_text,
@@ -80,13 +83,14 @@ async def _save_savings_transfer(
             amount=amount,
             category=SAVINGS_CATEGORY,
             merchant="Own savings account",
-            txn_date=txn_date,
+            txn_date=counted_date,
             linked_transaction_id=txn.id,
             created_via="auto_log",
         )
     )
     await session.commit()
     logger.info("user=%s: Rs.%s moved to savings", user.id, amount)
+    return counted_date
 
 
 @dataclass
@@ -134,12 +138,16 @@ async def ingest_sms_transaction(
         # reconcile loop — see app/income.py.
         profile = await get_salary_profile(session, user.id)
         kind = income_kind(raw_text, parsed.amount, savings_last4s, profile, settings.salary_match_tolerance_pct)
+        counted_date = income_date(kind, parsed.txn_date, profile)
+        if counted_date != parsed.txn_date and await _sms_already_saved(session, user.id, raw_text, counted_date):
+            logger.info("user=%s: this exact salary SMS was already saved, skipping", user.id)
+            return SmsIngestResult(outcome="already_seen")
         await record_income(
             session,
             user.id,
             amount=parsed.amount,
             source=parsed.merchant,
-            txn_date=parsed.txn_date,
+            txn_date=counted_date,
             raw_text=raw_text,
             created_via="auto",
             kind=kind,
@@ -152,15 +160,15 @@ async def ingest_sms_transaction(
             outcome=outcome,
             amount=parsed.amount,
             merchant=parsed.merchant,
-            txn_date=parsed.txn_date,
+            txn_date=counted_date,
             income_kind=kind,
         )
 
     if is_transfer_to_savings(raw_text, savings_last4s):
         # Money moved to your own savings account: filed straight under
         # Savings by plain code — not spending, and never left to the model.
-        await _save_savings_transfer(session, user, raw_text, parsed.amount, parsed.txn_date)
-        return SmsIngestResult(outcome="savings_transfer", amount=parsed.amount, txn_date=parsed.txn_date)
+        counted_date = await _save_savings_transfer(session, user, raw_text, parsed.amount, parsed.txn_date)
+        return SmsIngestResult(outcome="savings_transfer", amount=parsed.amount, txn_date=counted_date)
 
     txn = Transaction(
         user_id=user.id,

@@ -24,6 +24,7 @@ from app.llm.base import LLMDecisionError, LLMProvider
 from app.merchant_memory import recall_merchant_category
 from app.models import Expense, ReconciliationRun, Transaction
 from app.privacy import redact
+from app.salary_month import expense_date
 from app.schemas import MatchDecision
 
 logger = logging.getLogger(__name__)
@@ -280,12 +281,13 @@ async def act_on_decision(
         run_status = "resolved"
         resolved_at = now
     elif decision.action == "auto_log":
+        category = decision.suggested_category or "Uncategorized"
         expense = Expense(
             user_id=user_id,
             amount=txn.amount,
-            category=decision.suggested_category or "Uncategorized",
+            category=category,
             merchant=txn.merchant,
-            txn_date=txn.txn_date,
+            txn_date=await expense_date(session, user_id, category, txn.txn_date),
             linked_transaction_id=txn.id,
             created_via="auto_log",
         )
