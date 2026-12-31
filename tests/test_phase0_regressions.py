@@ -198,7 +198,7 @@ async def test_malformed_button_data_does_not_crash(tmp_path, monkeypatch):
     async def answer() -> None:
         return None
 
-    async def edit_message_text(text: str) -> None:
+    async def edit_message_text(text: str, **kwargs: object) -> None:
         edits.append(text)
 
     query = SimpleNamespace(data="cat:not-a-uuid:food", answer=answer, edit_message_text=edit_message_text)

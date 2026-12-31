@@ -177,10 +177,10 @@ def _update(text: str, provider, args: list[str] | None = None):
     replies: list[str] = []
     sent: list[str] = []
 
-    async def reply_text(message: str) -> None:
+    async def reply_text(message: str, **kwargs: object) -> None:
         replies.append(message)
 
-    async def send_message(chat_id: int, text: str, reply_markup=None) -> SimpleNamespace:
+    async def send_message(chat_id: int, text: str, reply_markup=None, **kwargs) -> SimpleNamespace:
         sent.append(text)
         return SimpleNamespace(message_id=1)
 
@@ -224,7 +224,7 @@ async def test_a_forwarded_sms_is_processed_right_away(tmp_path, monkeypatch):
 
     await handle_message(update, context)
 
-    assert "1 auto-logged" in replies[0]
+    assert "Status   Saved" in replies[0]
     await engine.dispose()
 
 

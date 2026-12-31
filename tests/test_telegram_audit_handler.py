@@ -32,7 +32,7 @@ class _FakeBot:
     def __init__(self) -> None:
         self.messages: list[tuple[int, str, object]] = []
 
-    async def send_message(self, chat_id: int, text: str, reply_markup: object = None) -> None:
+    async def send_message(self, chat_id: int, text: str, reply_markup: object = None, **kwargs: object) -> None:
         self.messages.append((chat_id, text, reply_markup))
 
 

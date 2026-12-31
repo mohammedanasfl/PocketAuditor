@@ -11,7 +11,8 @@ from sqlalchemy import select
 import app.telegram.handlers.messages as messages_module
 from app.agent_core.chat import ChatReply, answer_chat
 from app.agent_core.prompts import chat_system
-from app.agent_core.tables import expenses_table, make_table, period_label
+from app.agent_core.tables import expenses_table
+from app.layout import make_table, period_label
 from app.models import Budget, ConversationMessage, Expense, Income, User
 from app.timeutil import local_today
 from tests.test_agent_core import ScriptedChatProvider, answer, calls
@@ -38,9 +39,8 @@ async def _ask(session, user: User, tool: str, args: dict) -> tuple[ChatReply, d
 
 
 def test_columns_line_up_and_amounts_are_right_aligned():
-    table = make_table("T", ["Item", "Rs."], [["Tea", "30.00"], ["Ekart", "1,305.00"]], ["Total", "1,335.00"])
+    table = make_table(["Item", "Rs."], [["Tea", "30.00"], ["Ekart", "1,305.00"]], ["Total", "1,335.00"])
     assert table.split("\n") == [
-        "T",
         "Item       Rs.",
         "──────────────",
         "Tea      30.00",

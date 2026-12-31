@@ -9,7 +9,6 @@ from datetime import date
 from decimal import Decimal
 
 from telegram import Update
-from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
 from app.agent_core.chat import answer_chat
@@ -17,10 +16,12 @@ from app.agent_core.reconcile import reconcile
 from app.config import settings
 from app.db import SessionLocal
 from app.ingestion import ingest_photo_transaction, ingest_sms_transaction
+from app.layout import block, make_card
 from app.month_plan import MonthPlan, check_money_alerts, get_month_plan
 from app.parser import looks_like_bank_sms
 from app.telegram.handlers._shared import _get_or_create_user
 from app.telegram.handlers.callbacks import send_ask_user_message, send_confirmation
+from app.telegram.sending import reply, send
 
 logger = logging.getLogger(__name__)
 
@@ -45,13 +46,10 @@ async def answer_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     async with SessionLocal() as session:
         user = await _get_or_create_user(session, chat_id)
-        reply = await answer_chat(session, provider, user.id, text)
+        chat_reply = await answer_chat(session, provider, user.id, text)
 
-    if reply.tables:
-        await update.message.reply_text(reply.as_html(), parse_mode=ParseMode.HTML)
-    else:
-        await update.message.reply_text(reply.text)
-    for action in reply.confirmations:
+    await reply(update.message, chat_reply.as_message())
+    for action in chat_reply.confirmations:
         await send_confirmation(context.bot, chat_id, action)
 
 
@@ -80,80 +78,85 @@ async def _handle_sms(update: Update, context: ContextTypes.DEFAULT_TYPE, raw_te
 
     if result.outcome == "parse_error":
         logger.info("chat=%s: could not parse a transaction from the message", chat_id)
-        await update.message.reply_text(
+        await reply(
+            update.message,
             "I couldn't find a transaction in that message — forward the original bank/UPI "
             "SMS, or if this was cash with no bank alert, log it directly: "
-            "/log <category> <amount>, e.g. /log Food 900"
+            "/log <category> <amount>, e.g. /log Food 900",
         )
         return
 
     if result.outcome == "savings_side_skipped":
-        await update.message.reply_text(
+        await reply(
+            update.message,
             "That's your savings account's side of a transfer. I count transfers from your main (salary) "
-            "account's SMS, so I skipped this one to avoid counting it twice."
+            "account's SMS, so I skipped this one to avoid counting it twice.",
         )
         return
 
     if result.outcome == "already_seen":
-        await update.message.reply_text("I already have this SMS saved — skipping it so it isn't counted twice.")
+        await reply(update.message, "I already have this SMS saved — skipping it so it isn't counted twice.")
         return
 
     assert plan is not None
     if result.txn_date is not None and result.txn_date > plan.month_end:
         # An early salary (or savings out of it) — this month's plan doesn't change.
-        await update.message.reply_text(_next_month_reply(result.amount, result.income_kind, result.txn_date))
+        await reply(update.message, _next_month_reply(result.amount, result.income_kind, result.txn_date))
     elif result.outcome == "income_recorded":
-        await update.message.reply_text(_income_reply(result.amount, result.merchant, result.income_kind, plan))
+        await reply(update.message, _income_reply(result.amount, result.merchant, result.income_kind, plan))
     elif result.outcome == "savings_transfer":
-        await update.message.reply_text(_savings_transfer_reply(result.amount, plan))
+        await reply(update.message, _savings_transfer_reply(result.amount, plan))
     elif result.outcome == "savings_withdrawal":
-        await update.message.reply_text(_savings_withdrawal_reply(result.amount, plan))
+        await reply(update.message, _savings_withdrawal_reply(result.amount, plan))
     else:
         assert summary is not None
         for pending in summary.pending_questions:
             await send_ask_user_message(context.bot, chat_id, pending)
-        await update.message.reply_text(
-            f"Got it — Rs.{result.amount} at {result.merchant or 'unknown merchant'} on {result.txn_date}. "
-            f"{summary.as_message()}"
+        await reply(
+            update.message,
+            "🧾 Got it\n"
+            + _payment_card(result.amount, result.merchant, result.txn_date, ("Status", summary.status())),
         )
 
     for alert in alerts:
-        await context.bot.send_message(chat_id=chat_id, text=alert.as_message())
+        await send(context.bot, chat_id, alert.as_message())
+
+
+def _payment_card(
+    amount: Decimal | float | None, merchant: str | None, txn_date: date | None, extra: tuple[str, str]
+) -> str:
+    rows = [
+        ("Amount", f"Rs.{amount:,.2f}"),
+        ("Paid to", merchant or "unknown"),
+        ("Date", f"{txn_date:%d %b %Y}"),
+        extra,
+    ]
+    return block(make_card(rows))
 
 
 def _next_month_reply(amount: Decimal | None, kind: str | None, counted_date: date) -> str:
-    what = "💵 Salary received" if kind == "salary" else "🏦 Moved to savings"
-    return f"{what}: Rs.{amount:,.2f}. It came at the end of the month, so I count it for {counted_date:%B %Y}."
-
-
-def _pct_note(plan: MonthPlan) -> str:
-    return f" ({plan.saved_pct}% of this month's salary)" if plan.saved_pct is not None else ""
+    title = "💵 Salary received" if kind == "salary" else "🏦 Moved to savings"
+    rows = [("Amount", f"Rs.{amount:,.2f}"), ("Counts for", f"{counted_date:%B %Y}")]
+    return f"{title}\n{block(make_card(rows))}\nIt came at the end of the month, so I count it for the next one."
 
 
 def _income_reply(amount: Decimal | None, source: str | None, kind: str | None, plan: MonthPlan) -> str:
     if kind == "salary":
         return (
-            f"💵 Salary received: Rs.{amount:,.2f}. When you move money to savings, forward that SMS too.\n"
-            f"Spending money this month: Rs.{plan.spending_money:,.2f}."
+            f"💵 Salary received: Rs.{amount:,.2f}\n{block(plan.as_table())}\n"
+            "When you move money to savings, forward that SMS too."
         )
-    if kind == "refund":
-        return f"↩️ Refund of Rs.{amount:,.2f} recorded."
-    source_note = f" from {source}" if source else ""
-    return f"💵 Income of Rs.{amount:,.2f}{source_note} recorded. I'll factor it into your monthly audit."
+    title = "↩️ Refund recorded" if kind == "refund" else "💵 Income recorded"
+    rows = [("Amount", f"Rs.{amount:,.2f}"), ("From", source or "unknown")]
+    return f"{title}\n{block(make_card(rows))}"
 
 
 def _savings_transfer_reply(amount: Decimal | None, plan: MonthPlan) -> str:
-    return (
-        f"🏦 Rs.{amount:,.2f} moved to savings ✅ — saved this month: Rs.{plan.saved:,.2f}{_pct_note(plan)}.\n"
-        f"Spending money now: Rs.{plan.spending_money:,.2f} (Rs.{plan.money_left:,.2f} left)."
-    )
+    return f"🏦 Moved to savings: Rs.{amount:,.2f} ✅\n{block(plan.as_table())}"
 
 
 def _savings_withdrawal_reply(amount: Decimal | None, plan: MonthPlan) -> str:
-    return (
-        f"🏦 Rs.{amount:,.2f} taken back from savings (not counted as income).\n"
-        f"Saved this month: Rs.{plan.saved:,.2f}{_pct_note(plan)}. Money left to spend: Rs.{plan.money_left:,.2f}."
-    )
+    return f"🏦 Taken back from savings: Rs.{amount:,.2f} (not counted as income)\n{block(plan.as_table())}"
 
 
 async def handle_photo_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -181,26 +184,30 @@ async def handle_photo_message(update: Update, context: ContextTypes.DEFAULT_TYP
 
     if result.outcome == "not_implemented":
         logger.warning("chat=%s: extract_receipt not implemented for this provider", chat_id)
-        await update.message.reply_text(
+        await reply(
+            update.message,
             "Photo receipts aren't supported by the current LLM setup — "
-            "log it yourself instead: /log <category> <amount>"
+            "log it yourself instead: /log <category> <amount>",
         )
         return
 
     if result.outcome == "llm_error":
-        await update.message.reply_text(
-            "I couldn't read that photo — try retaking it, or log it yourself: /log <category> <amount>"
+        await reply(
+            update.message, "I couldn't read that photo — try retaking it, or log it yourself: /log <category> <amount>"
         )
         return
 
     if result.outcome == "low_confidence":
-        await update.message.reply_text(
-            "That photo wasn't clear enough to read reliably — retake it, or log it yourself: /log <category> <amount>"
+        await reply(
+            update.message,
+            "That photo wasn't clear enough to read reliably — retake it, or log it yourself: /log <category> <amount>",
         )
         return
 
-    category_note = f" — categorized as {result.category_hint}" if result.category_hint else ""
-    await update.message.reply_text(
-        f"Got it — Rs.{result.amount} at {result.merchant or 'unknown merchant'} on "
-        f"{result.txn_date}{category_note}. Run /reconcile when you're ready."
+    category = result.category_hint or "not set yet"
+    await reply(
+        update.message,
+        "🧾 Got it\n"
+        + _payment_card(result.amount, result.merchant, result.txn_date, ("Category", category))
+        + "\nRun /reconcile when you're ready.",
     )

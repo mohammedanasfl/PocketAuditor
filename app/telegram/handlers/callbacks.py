@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
+from decimal import Decimal
 
 from telegram import Bot, Update
 from telegram.ext import ContextTypes
@@ -14,11 +16,20 @@ from app.audit import AuditQuestion
 from app.categories import CATEGORIES
 from app.db import SessionLocal
 from app.expenses import recategorize_expense, resolve_ask_user_answer
+from app.layout import block, make_card
 from app.models import PendingAction, ReconciliationRun
 from app.telegram.handlers._shared import get_user_by_chat, parse_uuid
 from app.telegram.keyboards import audit_category_keyboard, category_keyboard, confirm_keyboard
+from app.telegram.sending import edit, send
 
 logger = logging.getLogger(__name__)
+
+
+def _expense_card(amount: Decimal, merchant: str | None, day: date, category: str | None = None) -> str:
+    rows = [("Amount", f"Rs.{amount:,.2f}"), ("Paid to", merchant or "unknown"), ("Date", f"{day:%d %b %Y}")]
+    if category:
+        rows.append(("Category", category))
+    return block(make_card(rows))
 
 
 async def send_ask_user_message(bot: Bot, chat_id: int, pending: PendingQuestion) -> None:
@@ -26,11 +37,10 @@ async def send_ask_user_message(bot: Bot, chat_id: int, pending: PendingQuestion
     record the resulting message id so handle_category_callback can later
     edit it (strip the buttons) once answered."""
     logger.info("chat=%s: asking user to categorize run=%s", chat_id, pending.run_id)
-    text = (
-        f"Rs.{pending.transaction.amount} at {pending.transaction.merchant or 'unknown merchant'} "
-        f"on {pending.transaction.txn_date} — which category?\n{pending.reasoning}"
-    )
-    message = await bot.send_message(chat_id=chat_id, text=text, reply_markup=category_keyboard(pending.run_id))
+    txn = pending.transaction
+    card = _expense_card(txn.amount, txn.merchant, txn.txn_date)
+    text = f"❓ Which category?\n{card}\n{pending.reasoning}"
+    message = await send(bot, chat_id, text, reply_markup=category_keyboard(pending.run_id))
 
     async with SessionLocal() as session:
         run = await session.get(ReconciliationRun, pending.run_id)
@@ -78,7 +88,8 @@ async def handle_category_callback(update: Update, context: ContextTypes.DEFAULT
         await query.edit_message_text("This question has already been resolved.")
         return
 
-    await query.edit_message_text(f"Logged as {category}.")
+    card = _expense_card(expense.amount, expense.merchant, expense.txn_date, category)
+    await edit(query, f"✅ Logged as {category}\n{card}")
 
 
 async def send_confirmation(bot: Bot, chat_id: int, action: PendingAction) -> None:
@@ -114,11 +125,13 @@ async def send_audit_question(bot: Bot, chat_id: int, question: AuditQuestion) -
     with the acat: inline buttons. Unlike send_ask_user_message there's no
     message id to persist — the callback edits its own message in place."""
     logger.info("chat=%s: audit asking to recategorize expense=%s", chat_id, question.expense_id)
-    text = (
-        f"🔍 Rs.{question.amount:,.2f} at {question.merchant or 'unknown merchant'} — "
-        f"currently {question.current_category}, {question.reason}. Recategorize?"
-    )
-    await bot.send_message(chat_id=chat_id, text=text, reply_markup=audit_category_keyboard(question.expense_id))
+    rows = [
+        ("Amount", f"Rs.{question.amount:,.2f}"),
+        ("Paid to", question.merchant or "unknown"),
+        ("Category", question.current_category),
+    ]
+    text = f"🔍 Change this category?\n{block(make_card(rows))}\nWhy I ask: {question.reason}."
+    await send(bot, chat_id, text, reply_markup=audit_category_keyboard(question.expense_id))
 
 
 async def handle_audit_category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -158,4 +171,5 @@ async def handle_audit_category_callback(update: Update, context: ContextTypes.D
         await query.edit_message_text("That expense no longer exists.")
         return
 
-    await query.edit_message_text(f"Recategorized as {category}.")
+    card = _expense_card(expense.amount, expense.merchant, expense.txn_date, category)
+    await edit(query, f"✅ Recategorized as {category}\n{card}")

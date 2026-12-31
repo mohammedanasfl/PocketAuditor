@@ -85,9 +85,9 @@ async def test_digest_handles_zero_activity(db_session):
     assert digest.top_category is None
     assert digest.biggest_expense is None
     message = digest.as_message()  # must not crash on None fields
-    assert "This week: Rs.0.00" in message
+    assert "Spent this week 0.00" in " ".join(message.split())
     assert "Top category" not in message
-    assert "Biggest expense" not in message
+    assert "Biggest spend" not in message
 
 
 async def test_digest_as_message_includes_top_category_and_biggest_expense(db_session):
@@ -97,8 +97,8 @@ async def test_digest_as_message_includes_top_category_and_biggest_expense(db_se
     digest = await build_weekly_digest(db_session, user.id, today=_TODAY)
     message = digest.as_message()
 
-    assert "Top category this week: Shopping (Rs.900.00)" in message
-    assert "Biggest expense this week: Rs.900.00 at Amazon (Shopping)" in message
+    assert "Top category Shopping Rs.900.00" in " ".join(message.split())
+    assert "Biggest spend Amazon Rs.900.00" in " ".join(message.split())
 
 
 async def test_digest_biggest_expense_tie_is_deterministic(db_session):

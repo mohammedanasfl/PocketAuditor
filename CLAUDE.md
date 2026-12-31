@@ -287,6 +287,12 @@ in code, not in the prompt:
 - `chat.py`: any text that isn't a bank SMS (`parser.looks_like_bank_sms`)
   and `/ask` go here, with the last 10 `conversation_messages` as context.
 
+Every message uses one layout, `app/layout.py`: numbers in `make_table`, a
+single saved item in `make_card`, wrapped in `block()`. Handlers and cron send
+through `app/telegram/sending.py` (`reply`/`send`/`edit`), which switches to
+escaped HTML when the text has a table. Don't call `reply_text` directly with
+a `block()` message: the fence would show as plain text.
+
 Chat tables are built in code: a read tool adds one to `ctx.tables`
 (`app/agent_core/tables.py`), and `ChatReply.as_html()` puts it under the
 model's sentence in a `<pre>` block (escaped). The model must never type rows

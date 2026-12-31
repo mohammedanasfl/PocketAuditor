@@ -86,9 +86,9 @@ def test_income_summary_as_message_formats_all_periods():
     summary = IncomeSummary(
         month=Decimal("50000.00"), last_month=Decimal("48000.00"), year=Decimal("400000.00"), total=Decimal("999999.99")
     )
-    text = summary.as_message()
+    text = " ".join(summary.as_message().split())
     assert "💵 Income summary" in text
-    assert "This month: Rs.50,000.00" in text
-    assert "Last month: Rs.48,000.00" in text
-    assert "This year: Rs.400,000.00" in text
-    assert "All time: Rs.999,999.99" in text
+    assert "This month 50,000.00" in text
+    assert "Last month 48,000.00" in text
+    assert "This year 400,000.00" in text
+    assert "All time 999,999.99" in text

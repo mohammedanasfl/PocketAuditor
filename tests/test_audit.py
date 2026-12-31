@@ -254,8 +254,8 @@ async def test_run_monthly_audit_completes_and_writes_trail(db_session):
     assert result.period_label == "July 2026"
     assert result.message is not None
     assert "Salary audit — July 2026" in result.message
-    assert "Income: Rs.50,000.00" in result.message
-    assert "Spending: Rs.2,000.00" in result.message
+    assert "Income 50,000.00" in " ".join(result.message.split())
+    assert "Spent -2,000.00" in " ".join(result.message.split())
 
     run = (await db_session.execute(select(AuditRun).where(AuditRun.user_id == user.id))).scalar_one()
     assert run.period_month == JULY_START
@@ -288,9 +288,9 @@ async def test_run_monthly_audit_reports_savings_transfer_separately_from_spend(
     result = await run_monthly_audit(db_session, provider, user.id, today=TODAY)
 
     assert result.message is not None
-    assert "Spending: Rs.2,000.00" in result.message  # savings transfer not counted as spend
-    assert "Moved to savings: Rs.10,000.00 (not counted as spend)" in result.message
-    assert "Net saved: Rs.48,000.00" in result.message  # 50000 - 2000, not - 12000
+    assert "Spent -2,000.00" in " ".join(result.message.split())  # savings transfer not counted as spend
+    assert "Kept 10,000.00" in " ".join(result.message.split())
+    assert "Net saved 48,000.00" in " ".join(result.message.split())  # 50000 - 2000, not - 12000
 
     run = (await db_session.execute(select(AuditRun).where(AuditRun.user_id == user.id))).scalar_one()
     assert run.total_spend == Decimal("2000")
@@ -357,7 +357,7 @@ async def test_run_monthly_audit_reports_numbers_even_when_llm_fails(db_session)
     result = await run_monthly_audit(db_session, provider, user.id, today=TODAY)
 
     assert result.status == "completed"
-    assert result.message is not None and "Income: Rs.50,000.00" in result.message
+    assert result.message is not None and "Income 50,000.00" in " ".join(result.message.split())
     assert "Recommendations:" not in result.message  # no LLM prose
     assert result.questions == []
     run = (await db_session.execute(select(AuditRun).where(AuditRun.user_id == user.id))).scalar_one()

@@ -26,7 +26,7 @@ def _make_callback(data: str):
     async def answer() -> None:
         answers.append(None)
 
-    async def edit_message_text(text: str) -> None:
+    async def edit_message_text(text: str, **kwargs: object) -> None:
         edits.append(text)
 
     query = SimpleNamespace(data=data, answer=answer, edit_message_text=edit_message_text)
@@ -60,7 +60,8 @@ async def test_acat_callback_recategorizes_the_expense(tmp_path, monkeypatch):
     await handle_audit_category_callback(update, context)
 
     assert answers  # query.answer() was called
-    assert edits == ["Recategorized as Shopping."]
+    assert len(edits) == 1
+    assert "Recategorized as Shopping" in edits[0] and "Rs.3,000.00" in edits[0]
 
     async with session_factory() as session:
         refreshed = await session.get(Expense, expense_id)

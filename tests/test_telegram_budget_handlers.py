@@ -17,7 +17,7 @@ from app.telegram.handlers import handle_budgets_command, handle_setbudget_comma
 def _make_update_and_context(args: list[str]):
     replies: list[str] = []
 
-    async def reply_text(text: str) -> None:
+    async def reply_text(text: str, **kwargs: object) -> None:
         replies.append(text)
 
     message = SimpleNamespace(reply_text=reply_text)
