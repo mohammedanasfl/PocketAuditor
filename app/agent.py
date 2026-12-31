@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.categories import normalize_category
 from app.config import settings
+from app.layout import block, make_table
 from app.llm.base import LLMDecisionError, LLMProvider
 from app.merchant_memory import recall_merchant_category
 from app.models import Expense, ReconciliationRun, Transaction
@@ -79,6 +80,32 @@ class RunSummary:
         if self.errors:
             parts.append(f"{self.errors} failed")
         return ", ".join(parts)
+
+    def as_reply(self) -> str:
+        """The /reconcile result as a table (as_message is the one-line log)."""
+        if self.total == 0:
+            return self.as_message()
+        rows = [
+            ["Matched to an expense", str(self.auto_linked)],
+            ["Saved as new", str(self.auto_logged)],
+            ["Waiting for your answer", str(self.asked_user)],
+        ]
+        if self.errors:
+            rows.append(["Failed, will retry", str(self.errors)])
+        return "🔄 Transactions checked\n" + block(make_table(["Result", "Count"], rows, ["Total", str(self.total)]))
+
+    def status(self) -> str:
+        """Short text for one forwarded SMS, e.g. "Saved"."""
+        counts = [
+            (self.auto_linked, "Matched"),
+            (self.auto_logged, "Saved"),
+            (self.asked_user, "Needs your answer"),
+            (self.errors, "Failed, will retry"),
+        ]
+        found = [(count, text) for count, text in counts if count > 0]
+        if self.total == 1:
+            return found[0][1]
+        return ", ".join(f"{count} {text.lower()}" for count, text in found) or "Saved"
 
 
 def transaction_to_dict(txn: Transaction) -> dict:

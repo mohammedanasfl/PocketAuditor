@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.categories import SAVINGS_CATEGORY
+from app.layout import block, make_table, money
 from app.models import Expense
 from app.timeutil import local_today
 
@@ -31,13 +32,12 @@ class SpendSummary:
     total: Decimal
 
     def as_message(self) -> str:
-        return (
-            "💰 Spend summary\n"
-            f"This week: Rs.{self.week:,.2f}\n"
-            f"This month: Rs.{self.month:,.2f}\n"
-            f"This year: Rs.{self.year:,.2f}\n"
-            f"All time: Rs.{self.total:,.2f}"
-        )
+        rows = [
+            ["This week", money(self.week)],
+            ["This month", money(self.month)],
+            ["This year", money(self.year)],
+        ]
+        return "💰 Spend summary\n" + block(make_table(["Period", "Rs."], rows, ["All time", money(self.total)]))
 
 
 async def _sum_since(session: AsyncSession, user_id: UUID, since: date | None) -> Decimal:

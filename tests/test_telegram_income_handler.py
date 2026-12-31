@@ -20,7 +20,7 @@ from app.telegram.handlers import handle_income_command
 def _make_update_and_context():
     replies: list[str] = []
 
-    async def reply_text(text: str) -> None:
+    async def reply_text(text: str, **kwargs: object) -> None:
         replies.append(text)
 
     message = SimpleNamespace(reply_text=reply_text)
@@ -46,7 +46,7 @@ async def test_income_command_reports_zero_for_new_user(tmp_path, monkeypatch):
 
     assert len(replies) == 1
     assert "💵 Income summary" in replies[0]
-    assert "This month: Rs.0.00" in replies[0]
+    assert "This month 0.00" in " ".join(replies[0].split())
     await engine.dispose()
 
 
@@ -66,5 +66,5 @@ async def test_income_command_sums_this_months_income(tmp_path, monkeypatch):
     await handle_income_command(update, context)
 
     assert len(replies) == 1
-    assert "This month: Rs.50,000.00" in replies[0]
+    assert "This month 50,000.00" in " ".join(replies[0].split())
     await engine.dispose()

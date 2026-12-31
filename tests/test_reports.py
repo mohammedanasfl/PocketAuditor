@@ -129,8 +129,8 @@ def test_as_message_formats_all_four_periods():
     summary = SpendSummary(
         week=Decimal("100.00"), month=Decimal("1234.50"), year=Decimal("50000.00"), total=Decimal("99999.99")
     )
-    text = summary.as_message()
-    assert "This week: Rs.100.00" in text
-    assert "This month: Rs.1,234.50" in text
-    assert "This year: Rs.50,000.00" in text
-    assert "All time: Rs.99,999.99" in text
+    text = " ".join(summary.as_message().split())
+    assert "This week 100.00" in text
+    assert "This month 1,234.50" in text
+    assert "This year 50,000.00" in text
+    assert "All time 99,999.99" in text

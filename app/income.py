@@ -19,6 +19,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.layout import block, make_table, money
 from app.models import Income
 from app.savings import SAVINGS_WITHDRAWAL
 from app.timeutil import local_today
@@ -65,15 +66,19 @@ class IncomeSummary:
     last_month: Decimal
     year: Decimal
     total: Decimal
+    # A salary that came at the end of this month and counts for the next one
+    # (app/salary_month.py). Part of `total`, not of `month` or `year`.
+    next_month: Decimal = Decimal("0")
 
     def as_message(self) -> str:
-        return (
-            "💵 Income summary\n"
-            f"This month: Rs.{self.month:,.2f}\n"
-            f"Last month: Rs.{self.last_month:,.2f}\n"
-            f"This year: Rs.{self.year:,.2f}\n"
-            f"All time: Rs.{self.total:,.2f}"
-        )
+        rows = [
+            ["This month", money(self.month)],
+            ["Last month", money(self.last_month)],
+            ["This year", money(self.year)],
+        ]
+        if self.next_month > 0:
+            rows.append(["For next month", money(self.next_month)])
+        return "💵 Income summary\n" + block(make_table(["Period", "Rs."], rows, ["All time", money(self.total)]))
 
 
 async def _sum_between(session: AsyncSession, user_id: UUID, start: date | None, end: date | None) -> Decimal:
@@ -101,4 +106,6 @@ async def get_income_summary(session: AsyncSession, user_id: UUID, *, today: dat
     year = await _sum_between(session, user_id, year_start, today)
     total = await _sum_between(session, user_id, None, None)
 
-    return IncomeSummary(month=month, last_month=last_month, year=year, total=total)
+    next_month = await _sum_between(session, user_id, today + timedelta(days=1), None)
+
+    return IncomeSummary(month=month, last_month=last_month, year=year, total=total, next_month=next_month)

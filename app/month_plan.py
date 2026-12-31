@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.categories import SAVINGS_CATEGORY
 from app.db import insert_once
+from app.layout import block, make_table, money
 from app.models import AuditAlertSent, Expense, Income
 from app.salary import get_salary_profile
 from app.savings import SAVINGS_WITHDRAWAL
@@ -107,26 +108,28 @@ class MonthPlan:
         run_out = self.today + timedelta(days=days_left)
         return run_out if run_out < self.month_end else None
 
+    def as_table(self) -> str:
+        """Salary down to money left. Shared by /plan and the chat."""
+        rows = [["Salary", money(self.salary)]]
+        if self.other_income > 0:
+            rows.append(["Other income", money(self.other_income)])
+        if self.moved_to_savings > 0:
+            rows.append(["Moved to savings", money(-self.moved_to_savings)])
+        if self.taken_back_from_savings > 0:
+            rows.append(["Back from savings", money(self.taken_back_from_savings)])
+        rows.append(["Spent", money(-self.spent)])
+        return make_table(["", "Rs."], rows, ["Money left", money(self.money_left)])
+
     def as_message(self) -> str:
         if self.month_start.day == 1:
             title = f"📅 {calendar.month_name[self.month_start.month]} so far"
         else:
             title = f"📅 Since payday ({self.month_start:%d %b})"
-        lines = [title]
-        lines.append(f"Salary: Rs.{self.salary:,.2f}")
-        if self.other_income > 0:
-            lines.append(f"Other income: Rs.{self.other_income:,.2f}")
-        if self.moved_to_savings > 0:
-            pct = f" ({self.saved_pct}% of salary kept)" if self.saved_pct is not None else ""
-            lines.append(f"Moved to savings: Rs.{self.moved_to_savings:,.2f}")
-            if self.taken_back_from_savings > 0:
-                lines.append(f"Taken back from savings: Rs.{self.taken_back_from_savings:,.2f}")
-            lines.append(f"Saved this month: Rs.{self.saved:,.2f}{pct}")
-        else:
+        lines = [title, block(self.as_table())]
+        if self.moved_to_savings <= 0:
             lines.append("Nothing moved to savings yet this month.")
-        lines.append(f"Spending money: Rs.{self.spending_money:,.2f}")
-        lines.append(f"Spent: Rs.{self.spent:,.2f}")
-        lines.append(f"Money left: Rs.{self.money_left:,.2f}")
+        elif self.saved_pct is not None:
+            lines.append(f"You kept {self.saved_pct}% of your salary in savings.")
         if self.run_out_date is not None:
             lines.append(f"⚠️ At this pace you run out around {self.run_out_date:%d %b}.")
         return "\n".join(lines)

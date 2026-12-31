@@ -20,6 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.categories import SAVINGS_CATEGORY
+from app.layout import block, make_card, make_table, money
 from app.models import Expense
 from app.reports import get_spend_summary
 from app.timeutil import local_today
@@ -33,18 +34,15 @@ class WeeklyDigest:
     biggest_expense: dict | None
 
     def as_message(self) -> str:
-        lines = [
-            "📅 Weekly digest",
-            f"This week: Rs.{self.week_spend:,.2f}",
-            f"Month so far: Rs.{self.month_spend:,.2f}",
-        ]
+        rows = [["Spent this week", money(self.week_spend)], ["Spent this month", money(self.month_spend)]]
+        lines = ["📅 Weekly digest", block(make_table(["", "Rs."], rows))]
         if self.top_category is not None:
             category, amount = self.top_category
-            lines.append(f"Top category this week: {category} (Rs.{amount:,.2f})")
-        if self.biggest_expense is not None:
-            item = self.biggest_expense
-            merchant_phrase = f" at {item['merchant']}" if item["merchant"] else ""
-            lines.append(f"Biggest expense this week: Rs.{item['amount']:,.2f}{merchant_phrase} ({item['category']})")
+            card = [("Top category", category), ("", f"Rs.{money(amount)}")]
+            if self.biggest_expense is not None:
+                item = self.biggest_expense
+                card += [("Biggest spend", item["merchant"] or item["category"]), ("", f"Rs.{money(item['amount'])}")]
+            lines.append(block(make_card(card)))
         return "\n".join(lines)
 
 

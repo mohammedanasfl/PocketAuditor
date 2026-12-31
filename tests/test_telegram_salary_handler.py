@@ -18,7 +18,7 @@ from app.telegram.handlers import handle_salary_command
 def _make_update_and_context(args: list[str]):
     replies: list[str] = []
 
-    async def reply_text(text: str) -> None:
+    async def reply_text(text: str, **kwargs: object) -> None:
         replies.append(text)
 
     message = SimpleNamespace(reply_text=reply_text)

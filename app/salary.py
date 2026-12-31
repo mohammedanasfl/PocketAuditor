@@ -13,6 +13,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.layout import block, make_card, money
 from app.models import SalaryProfile
 
 logger = logging.getLogger(__name__)
@@ -60,9 +61,9 @@ async def get_salary_profile(session: AsyncSession, user_id: UUID) -> SalaryProf
 def format_salary_profile(profile: SalaryProfile | None) -> str:
     if profile is None:
         return "No salary profile set yet."
-    lines = [f"💼 Salary profile:\nExpected: Rs.{profile.expected_salary:,.2f}/month"]
+    rows = [("Expected", f"Rs.{money(profile.expected_salary)} a month")]
     if profile.savings_target is not None:
-        lines.append(f"Savings target: Rs.{profile.savings_target:,.2f}/month")
+        rows.append(("Savings target", f"Rs.{money(profile.savings_target)} a month"))
     if profile.payday_day is not None:
-        lines.append(f"Payday: day {profile.payday_day} of the month")
-    return "\n".join(lines)
+        rows.append(("Payday", f"day {profile.payday_day} of the month"))
+    return "💼 Salary profile\n" + block(make_card(rows))

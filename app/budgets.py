@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import insert_once
+from app.layout import block, make_table, money, short
 from app.models import Budget, BudgetAlertSent, Expense
 from app.timeutil import local_today
 
@@ -50,16 +51,20 @@ class BudgetStatus:
     monthly_limit: Decimal
     spent: Decimal
 
-    def as_line(self) -> str:
-        pct = round(self.spent / self.monthly_limit * 100) if self.monthly_limit else 0
-        return f"{self.category}: Rs.{self.spent:,.2f} / Rs.{self.monthly_limit:,.2f} ({pct}%)"
+    @property
+    def used_pct(self) -> int:
+        return round(self.spent / self.monthly_limit * 100) if self.monthly_limit else 0
+
+
+def budget_rows_table(statuses: list[BudgetStatus]) -> str:
+    rows = [[short(s.category, 13), money(s.spent), money(s.monthly_limit), f"{s.used_pct}%"] for s in statuses]
+    return make_table(["Category", "Spent", "Limit", "Used"], rows, text_columns=1)
 
 
 def format_budgets_message(statuses: list[BudgetStatus]) -> str:
     if not statuses:
         return "No budgets set yet — use /setbudget <category> <amount> to add one."
-    lines = ["📊 Budgets this month:"] + [status.as_line() for status in statuses]
-    return "\n".join(lines)
+    return "📊 Budgets this month\n" + block(budget_rows_table(statuses))
 
 
 async def upsert_budget(session: AsyncSession, user_id: UUID, category: str, monthly_limit: Decimal) -> Budget:

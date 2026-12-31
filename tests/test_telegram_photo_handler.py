@@ -49,7 +49,7 @@ class _FakeBot:
 def _make_update(caption: str | None = None):
     replies: list[str] = []
 
-    async def reply_text(text: str) -> None:
+    async def reply_text(text: str, **kwargs: object) -> None:
         replies.append(text)
 
     message = SimpleNamespace(photo=[SimpleNamespace(file_id="abc123")], caption=caption, reply_text=reply_text)
@@ -117,7 +117,7 @@ async def test_photo_caption_sets_category_hint(tmp_path, monkeypatch):
 
     txn = (await _all_transactions(session_factory))[0]
     assert txn.category_hint == "Food"
-    assert "categorized as Food" in replies[0]
+    assert "Category  Food" in replies[0]
     await engine.dispose()
 
 

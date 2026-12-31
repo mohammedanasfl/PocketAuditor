@@ -21,12 +21,12 @@ from app.agent_core.tables import (
     budgets_table,
     expenses_table,
     month_plan_table,
-    period_label,
     spending_table,
 )
 from app.agent_core.tools import CATEGORY_NAMES, NoArgs, Tool, ToolContext
 from app.budgets import get_budget_statuses
 from app.categories import SAVINGS_CATEGORY, is_savings_category, normalize_category
+from app.layout import period_label
 from app.models import Expense, PendingAction
 from app.month_plan import get_month_plan
 from app.query import resolve_date_range, run_query
@@ -97,7 +97,6 @@ async def get_month_plan_tool(ctx: ToolContext, args: NoArgs) -> dict:
         "spent": str(plan.spent),
         "money_left": str(plan.money_left),
         "run_out_date": None if plan.run_out_date is None else plan.run_out_date.isoformat(),
-        "summary": plan.as_message(),
     }
 
 

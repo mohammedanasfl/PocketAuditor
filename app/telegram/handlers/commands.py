@@ -17,6 +17,7 @@ from app.categories import CATEGORIES, normalize_category
 from app.db import SessionLocal, insert_once
 from app.expenses import log_manual_expense
 from app.income import get_income_summary
+from app.layout import block, make_card, money
 from app.models import OwnAccount
 from app.month_plan import get_month_plan
 from app.reports import get_spend_summary
@@ -25,6 +26,7 @@ from app.savings import own_accounts
 from app.telegram.handlers._shared import _get_or_create_user
 from app.telegram.handlers.callbacks import send_ask_user_message, send_audit_question
 from app.telegram.handlers.messages import answer_chat_message
+from app.telegram.sending import reply, send
 
 logger = logging.getLogger(__name__)
 
@@ -70,14 +72,14 @@ async def handle_start_command(update: Update, context: ContextTypes.DEFAULT_TYP
     if update.message is None:
         return
     logger.info("chat=%s: /start", update.effective_chat.id)
-    await update.message.reply_text(_WELCOME_TEXT)
+    await reply(update.message, _WELCOME_TEXT)
 
 
 async def handle_help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.message is None:
         return
     logger.info("chat=%s: /help", update.effective_chat.id)
-    await update.message.reply_text(_WELCOME_TEXT)
+    await reply(update.message, _WELCOME_TEXT)
 
 
 async def handle_spend_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -90,7 +92,7 @@ async def handle_spend_command(update: Update, context: ContextTypes.DEFAULT_TYP
         user = await _get_or_create_user(session, chat_id)
         summary = await get_spend_summary(session, user.id)
 
-    await update.message.reply_text(summary.as_message())
+    await reply(update.message, summary.as_message())
 
 
 async def handle_income_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -105,7 +107,7 @@ async def handle_income_command(update: Update, context: ContextTypes.DEFAULT_TY
         user = await _get_or_create_user(session, chat_id)
         summary = await get_income_summary(session, user.id)
 
-    await update.message.reply_text(summary.as_message())
+    await reply(update.message, summary.as_message())
 
 
 async def handle_salary_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -132,16 +134,16 @@ async def handle_salary_command(update: Update, context: ContextTypes.DEFAULT_TY
             user = await _get_or_create_user(session, chat_id)
             profile = await get_salary_profile(session, user.id)
         message = format_salary_profile(profile)
-        await update.message.reply_text(message if profile is not None else f"{message}\n\n{usage}")
+        await reply(update.message, message if profile is not None else f"{message}\n\n{usage}")
         return
 
     try:
         expected = Decimal(args[0])
     except InvalidOperation:
-        await update.message.reply_text(usage)
+        await reply(update.message, usage)
         return
     if expected <= 0:
-        await update.message.reply_text("Expected salary must be positive.")
+        await reply(update.message, "Expected salary must be positive.")
         return
 
     savings_target: Decimal | None = None
@@ -149,10 +151,10 @@ async def handle_salary_command(update: Update, context: ContextTypes.DEFAULT_TY
         try:
             savings_target = Decimal(args[1])
         except InvalidOperation:
-            await update.message.reply_text(usage)
+            await reply(update.message, usage)
             return
         if savings_target < 0 or savings_target > expected:
-            await update.message.reply_text("Savings target must be between 0 and your expected salary.")
+            await reply(update.message, "Savings target must be between 0 and your expected salary.")
             return
 
     payday_day: int | None = None
@@ -160,10 +162,10 @@ async def handle_salary_command(update: Update, context: ContextTypes.DEFAULT_TY
         try:
             payday_day = int(args[2])
         except ValueError:
-            await update.message.reply_text(usage)
+            await reply(update.message, usage)
             return
         if not 1 <= payday_day <= 28:
-            await update.message.reply_text("Payday must be a day of the month between 1 and 28.")
+            await reply(update.message, "Payday must be a day of the month between 1 and 28.")
             return
 
     async with SessionLocal() as session:
@@ -172,7 +174,7 @@ async def handle_salary_command(update: Update, context: ContextTypes.DEFAULT_TY
             session, user.id, expected_salary=expected, savings_target=savings_target, payday_day=payday_day
         )
 
-    await update.message.reply_text("✅ Salary profile saved.\n" + format_salary_profile(profile))
+    await reply(update.message, "✅ Salary profile saved.\n" + format_salary_profile(profile))
 
 
 async def handle_setbudget_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -187,30 +189,33 @@ async def handle_setbudget_command(update: Update, context: ContextTypes.DEFAULT
 
     usage = "Usage: /setbudget <category> <amount>\ne.g. /setbudget Food 4000"
     if len(args) < 2:
-        await update.message.reply_text(usage)
+        await reply(update.message, usage)
         return
 
     *category_words, amount_str = args
     category = normalize_category(" ".join(category_words))
     if category is None:
         valid = ", ".join(CATEGORIES.values())
-        await update.message.reply_text(f"Unknown category — pick one of: {valid}")
+        await reply(update.message, f"Unknown category — pick one of: {valid}")
         return
 
     try:
         amount = Decimal(amount_str)
     except InvalidOperation:
-        await update.message.reply_text(usage)
+        await reply(update.message, usage)
         return
     if amount <= 0:
-        await update.message.reply_text("Budget amount must be positive.")
+        await reply(update.message, "Budget amount must be positive.")
         return
 
     async with SessionLocal() as session:
         user = await _get_or_create_user(session, chat_id)
         await upsert_budget(session, user.id, category, amount)
 
-    await update.message.reply_text(f"Budget set: {category} — Rs.{amount:,.2f}/month")
+    await reply(
+        update.message,
+        "✅ Budget set\n" + block(make_card([("Category", category), ("Limit", f"Rs.{money(amount)} a month")])),
+    )
 
 
 async def handle_log_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -224,7 +229,7 @@ async def handle_log_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     usage = "Usage: /log <category> <amount> [notes]\ne.g. /log Food 900 lunch with friends"
     if len(args) < 2:
-        await update.message.reply_text(usage)
+        await reply(update.message, usage)
         return
 
     # Unlike /setbudget (which keeps asking, since a typo there would
@@ -234,16 +239,16 @@ async def handle_log_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     category = normalize_category(args[0])
     category_note = ""
     if category is None:
-        category_note = f" (unrecognized category {args[0]!r}, defaulted to Other)"
+        category_note = f"\nI don't know the category {args[0]!r}, so I used Other."
         category = CATEGORIES["other"]
 
     try:
         amount = Decimal(args[1])
     except InvalidOperation:
-        await update.message.reply_text(usage)
+        await reply(update.message, usage)
         return
     if amount <= 0:
-        await update.message.reply_text("Amount must be positive.")
+        await reply(update.message, "Amount must be positive.")
         return
 
     notes = " ".join(args[2:]) or None
@@ -252,8 +257,10 @@ async def handle_log_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         user = await _get_or_create_user(session, chat_id)
         await log_manual_expense(session, user.id, category, amount, notes)
 
-    note_suffix = f" ({notes})" if notes else ""
-    await update.message.reply_text(f"Logged: Rs.{amount:,.2f} — {category}{note_suffix}{category_note}")
+    rows = [("Amount", f"Rs.{money(amount)}"), ("Category", category)]
+    if notes:
+        rows.append(("Note", notes))
+    await reply(update.message, "✅ Logged\n" + block(make_card(rows)) + category_note)
 
 
 async def handle_budgets_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -267,7 +274,7 @@ async def handle_budgets_command(update: Update, context: ContextTypes.DEFAULT_T
         user = await _get_or_create_user(session, chat_id)
         statuses = await get_budget_statuses(session, user.id)
 
-    await update.message.reply_text(format_budgets_message(statuses))
+    await reply(update.message, format_budgets_message(statuses))
 
 
 async def handle_ask_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -277,8 +284,8 @@ async def handle_ask_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
     question = " ".join(context.args or []).strip()
     if not question:
-        await update.message.reply_text(
-            "Just type your question, e.g. how much did I spend on food this week? (or /ask <question>)"
+        await reply(
+            update.message, "Just type your question, e.g. how much did I spend on food this week? (or /ask <question>)"
         )
         return
     await answer_chat_message(update, context, question)
@@ -291,7 +298,7 @@ async def handle_plan_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     async with SessionLocal() as session:
         user = await _get_or_create_user(session, update.effective_chat.id)
         plan = await get_month_plan(session, user.id)
-    await update.message.reply_text(plan.as_message())
+    await reply(update.message, plan.as_message())
 
 
 async def handle_myaccount_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -311,26 +318,27 @@ async def handle_myaccount_command(update: Update, context: ContextTypes.DEFAULT
         if not args:
             savings = await own_accounts(session, user.id, "savings")
             main = await own_accounts(session, user.id, "main")
-            listed = [f"savings XX{last4}" for last4 in savings] + [f"main XX{last4}" for last4 in main]
-            saved = ", ".join(listed) if listed else "none yet"
-            await update.message.reply_text(f"Your accounts: {saved}\n{usage}")
+            rows = [("Savings", f"XX{last4}") for last4 in savings] + [("Main", f"XX{last4}") for last4 in main]
+            saved = "🏦 Your accounts\n" + block(make_card(rows)) if rows else "No accounts saved yet."
+            await reply(update.message, f"{saved}\n\n{usage}")
             return
 
         kind = args[0].lower() if args else ""
         if len(args) != 2 or kind not in ("savings", "main") or not (len(args[1]) == 4 and args[1].isdigit()):
-            await update.message.reply_text(usage)
+            await reply(update.message, usage)
             return
         added = await insert_once(session, OwnAccount(user_id=user.id, last4=args[1], kind=kind))
 
     if not added:
-        await update.message.reply_text(f"XX{args[1]} is already saved.")
+        await reply(update.message, f"XX{args[1]} is already saved.")
     elif kind == "savings":
-        await update.message.reply_text(
+        await reply(
+            update.message,
             f"✅ Saved. Transfers to XX{args[1]} now count as savings, "
-            "and money taken back from it isn't counted as income."
+            "and money taken back from it isn't counted as income.",
         )
     else:
-        await update.message.reply_text(f"✅ Saved XX{args[1]} as your main account.")
+        await reply(update.message, f"✅ Saved XX{args[1]} as your main account.")
 
 
 async def handle_audit_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -356,7 +364,7 @@ async def handle_audit_command(update: Update, context: ContextTypes.DEFAULT_TYP
         return
 
     if result.message:
-        await context.bot.send_message(chat_id=chat_id, text=result.message)
+        await send(context.bot, chat_id, result.message)
     for question in result.questions:
         await send_audit_question(context.bot, chat_id, question)
 
@@ -376,4 +384,4 @@ async def handle_reconcile_command(update: Update, context: ContextTypes.DEFAULT
     for pending in summary.pending_questions:
         await send_ask_user_message(context.bot, chat_id, pending)
 
-    await context.bot.send_message(chat_id=chat_id, text=summary.as_message())
+    await send(context.bot, chat_id, summary.as_reply())

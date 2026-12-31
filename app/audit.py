@@ -38,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.categories import SAVINGS_CATEGORY, is_savings_category
 from app.config import settings
 from app.db import insert_once
+from app.layout import block, make_table, money, short
 from app.llm.base import LLMDecisionError, LLMProvider
 from app.models import AuditAlertSent, AuditRun, Budget, Expense, Income, SalaryProfile
 from app.savings import SAVINGS_WITHDRAWAL
@@ -355,24 +356,56 @@ def _apply_audit_guard(report: AuditReport, candidate_ids: set[str]) -> AuditRep
     )
 
 
+def _money_table(income: Decimal, spend: Decimal, net_saved: Decimal) -> str:
+    rows = [["Income", money(income)], ["Spent", money(-spend)]]
+    label = "Net saved" if net_saved >= 0 else "Overspent"
+    return make_table(["", "Rs."], rows, [label, money(net_saved)])
+
+
+def _category_table(snapshot: FinancialSnapshot) -> str | None:
+    """Spending per category this month and the month before, biggest first."""
+    rows = [
+        (row["category"], Decimal(row["spent"]), Decimal(row["prev_spent"]))
+        for row in snapshot.category_breakdown
+        if not is_savings_category(row["category"])
+    ]
+    if not rows:
+        return None
+    rows.sort(key=lambda row: row[1], reverse=True)
+    if all(before == 0 for _, _, before in rows):  # nothing to compare with
+        return make_table(["Category", "Rs."], [[short(category, 13), money(spent)] for category, spent, _ in rows])
+    previous_month = snapshot.period_month - timedelta(days=1)
+    return make_table(
+        ["Category", f"{snapshot.period_month:%b}", f"{previous_month:%b}"],
+        [[short(category, 13), money(spent), money(before)] for category, spent, before in rows],
+        text_columns=1,
+    )
+
+
 def _format_message(snapshot: FinancialSnapshot, report: AuditReport | None) -> str:
     """The report the user sees: numbers computed here, prose (if any) from the
     LLM. When the LLM call failed, the numbers still go out on their own."""
-    lines = [f"🔍 Salary audit — {snapshot.period_label}"]
-    lines.append(f"Income: Rs.{snapshot.total_income:,.2f}")
-    lines.append(f"Spending: Rs.{snapshot.total_spend:,.2f}")
-    if snapshot.moved_to_savings > 0:
-        lines.append(f"Moved to savings: Rs.{snapshot.moved_to_savings:,.2f} (not counted as spend)")
-    if snapshot.taken_back_from_savings > 0:
-        lines.append(f"Taken back from savings: Rs.{snapshot.taken_back_from_savings:,.2f} (not counted as income)")
+    lines = [
+        f"🔍 Salary audit — {snapshot.period_label}",
+        block(_money_table(snapshot.total_income, snapshot.total_spend, snapshot.net_saved)),
+    ]
+    if snapshot.savings_rate is not None and snapshot.net_saved >= 0:
+        lines.append(f"You saved {snapshot.savings_rate:.0f}% of your income.")
+
+    if snapshot.moved_to_savings > 0 or snapshot.taken_back_from_savings > 0:
         kept = snapshot.moved_to_savings - snapshot.taken_back_from_savings
-        lines.append(f"Kept in savings this month: Rs.{kept:,.2f}")
-    rate = "" if snapshot.savings_rate is None else f" ({snapshot.savings_rate:.0f}% of income)"
-    verb = "saved" if snapshot.net_saved >= 0 else "overspent by"
-    amount = snapshot.net_saved if snapshot.net_saved >= 0 else -snapshot.net_saved
-    lines.append(f"Net {verb}: Rs.{amount:,.2f}{rate}")
+        rows = [["Moved in", money(snapshot.moved_to_savings)]]
+        if snapshot.taken_back_from_savings > 0:
+            rows.append(["Taken back", money(-snapshot.taken_back_from_savings)])
+        lines += ["", "🏦 Savings account (not counted as spent)"]
+        lines.append(block(make_table(["", "Rs."], rows, ["Kept", money(kept)])))
+
+    categories = _category_table(snapshot)
+    if categories is not None:
+        lines += ["", "📊 Spending by category", block(categories)]
 
     if snapshot.expected_salary is not None:
+        lines.append("")
         if snapshot.salary_received:
             lines.append(f"✅ Salary received (Rs.{snapshot.salary_received_amount:,.2f})")
         else:
@@ -383,23 +416,17 @@ def _format_message(snapshot: FinancialSnapshot, report: AuditReport | None) -> 
             lines.append(f"{mark} Savings target Rs.{snapshot.savings_target:,.2f} — {'met' if hit else 'missed'}")
 
     if report is not None and report.summary:
-        lines.append("")
-        lines.append(report.summary)
+        lines += ["", "📝 Summary", report.summary]
     if report is not None and report.recommendations:
-        lines.append("")
-        lines.append("Recommendations:")
-        lines.extend(f"• {rec}" for rec in report.recommendations)
+        lines += ["", "💡 Recommendations"]
+        lines.extend(f"{i}. {rec}" for i, rec in enumerate(report.recommendations, start=1))
 
     return "\n".join(lines)
 
 
 def _recap_message(run: AuditRun) -> str:
     label = f"{calendar.month_name[run.period_month.month]} {run.period_month.year}"
-    return (
-        f"🔍 {label} was already audited.\n"
-        f"Income: Rs.{run.total_income:,.2f}, Spending: Rs.{run.total_spend:,.2f}, "
-        f"Net saved: Rs.{run.net_saved:,.2f}."
-    )
+    return f"🔍 {label} was already audited.\n" + block(_money_table(run.total_income, run.total_spend, run.net_saved))
 
 
 async def run_monthly_audit(

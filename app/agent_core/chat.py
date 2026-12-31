@@ -11,7 +11,6 @@ Read tools answer questions; write tools become Yes/No buttons
 
 from __future__ import annotations
 
-import html
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -24,6 +23,7 @@ from app.agent_core.chat_tools import CHAT_TOOLS
 from app.agent_core.loop import run_agent
 from app.agent_core.prompts import chat_system
 from app.agent_core.tools import ToolContext
+from app.layout import block, to_html
 from app.llm.base import LLMProvider
 from app.models import ConversationMessage, PendingAction
 from app.timeutil import local_today
@@ -42,11 +42,12 @@ class ChatReply:
     confirmations: list[PendingAction] = field(default_factory=list)
     tables: list[str] = field(default_factory=list)  # shown under the text, in order
 
+    def as_message(self) -> str:
+        return "\n\n".join([self.text, *[block(table) for table in self.tables]])
+
     def as_html(self) -> str:
         """The Telegram message: the text, then each table in a fixed-width block."""
-        parts = [html.escape(self.text)]
-        parts += [f"<pre>{html.escape(table)}</pre>" for table in self.tables]
-        return "\n\n".join(parts)
+        return to_html(self.as_message())
 
 
 def _tables_to_show(ctx: ToolContext) -> list[str]:
