@@ -5,6 +5,7 @@ app.ingestion, decisions through app.agent_core (reconcile + chat)."""
 from __future__ import annotations
 
 import logging
+from datetime import date
 from decimal import Decimal
 
 from telegram import Update
@@ -94,7 +95,10 @@ async def _handle_sms(update: Update, context: ContextTypes.DEFAULT_TYPE, raw_te
         return
 
     assert plan is not None
-    if result.outcome == "income_recorded":
+    if result.txn_date is not None and result.txn_date > plan.month_end:
+        # An early salary (or savings out of it) — this month's plan doesn't change.
+        await update.message.reply_text(_next_month_reply(result.amount, result.income_kind, result.txn_date))
+    elif result.outcome == "income_recorded":
         await update.message.reply_text(_income_reply(result.amount, result.merchant, result.income_kind, plan))
     elif result.outcome == "savings_transfer":
         await update.message.reply_text(_savings_transfer_reply(result.amount, plan))
@@ -111,6 +115,11 @@ async def _handle_sms(update: Update, context: ContextTypes.DEFAULT_TYPE, raw_te
 
     for alert in alerts:
         await context.bot.send_message(chat_id=chat_id, text=alert.as_message())
+
+
+def _next_month_reply(amount: Decimal | None, kind: str | None, counted_date: date) -> str:
+    what = "💵 Salary received" if kind == "salary" else "🏦 Moved to savings"
+    return f"{what}: Rs.{amount:,.2f}. It came at the end of the month, so I count it for {counted_date:%B %Y}."
 
 
 def _pct_note(plan: MonthPlan) -> str:

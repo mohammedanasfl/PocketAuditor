@@ -96,9 +96,9 @@ async def get_income_summary(session: AsyncSession, user_id: UUID, *, today: dat
     last_month_start = last_month_end.replace(day=1)
     year_start = today.replace(month=1, day=1)
 
-    month = await _sum_between(session, user_id, month_start, None)
+    month = await _sum_between(session, user_id, month_start, today)
     last_month = await _sum_between(session, user_id, last_month_start, last_month_end)
-    year = await _sum_between(session, user_id, year_start, None)
+    year = await _sum_between(session, user_id, year_start, today)
     total = await _sum_between(session, user_id, None, None)
 
     return IncomeSummary(month=month, last_month=last_month, year=year, total=total)

@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     # Days past the configured payday before a still-missing salary is flagged
     # "late" by the mid-month alert check.
     midmonth_alert_grace_days: int = 2
+    # A salary arriving in the last N days of a month counts for the next
+    # month (see app/salary_month.py). 0 turns this off.
+    early_salary_days: int = 5
 
     # --- Access + locale --------------------------------------------------
     # Comma-separated Telegram chat ids allowed to use the bot, or "*" for
