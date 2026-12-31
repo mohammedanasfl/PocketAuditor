@@ -287,6 +287,12 @@ in code, not in the prompt:
 - `chat.py`: any text that isn't a bank SMS (`parser.looks_like_bank_sms`)
   and `/ask` go here, with the last 10 `conversation_messages` as context.
 
+Chat tables are built in code: a read tool adds one to `ctx.tables`
+(`app/agent_core/tables.py`), and `ChatReply.as_html()` puts it under the
+model's sentence in a `<pre>` block (escaped). The model must never type rows
+itself — it drops some and mixes up the order. No table is shown next to a
+Yes/No question.
+
 Bump `prompts.PROMPT_VERSION` whenever a prompt changes — it's stored on
 every `agent_runs` row so traces and eval results stay comparable.
 

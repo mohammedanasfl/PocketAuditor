@@ -52,6 +52,8 @@ class ToolContext:
     pending_questions: list[PendingQuestion] = field(default_factory=list)
     # Messages a chat run wants sent with buttons (filled by chat tools).
     confirmations: list[Any] = field(default_factory=list)
+    # Ready-made tables to show under a chat answer (filled by chat read tools).
+    tables: list[str] = field(default_factory=list)
 
 
 @dataclass

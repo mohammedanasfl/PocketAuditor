@@ -11,6 +11,7 @@ Read tools answer questions; write tools become Yes/No buttons
 
 from __future__ import annotations
 
+import html
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -31,12 +32,33 @@ logger = logging.getLogger(__name__)
 
 # How many earlier messages the agent sees.
 _HISTORY_MESSAGES = 10
+# Telegram's limit is 4096 characters per message; leave room for the text.
+_MAX_TABLE_CHARS = 3000
 
 
 @dataclass
 class ChatReply:
     text: str
     confirmations: list[PendingAction] = field(default_factory=list)
+    tables: list[str] = field(default_factory=list)  # shown under the text, in order
+
+    def as_html(self) -> str:
+        """The Telegram message: the text, then each table in a fixed-width block."""
+        parts = [html.escape(self.text)]
+        parts += [f"<pre>{html.escape(table)}</pre>" for table in self.tables]
+        return "\n\n".join(parts)
+
+
+def _tables_to_show(ctx: ToolContext) -> list[str]:
+    """No tables next to a Yes/No question (the lookup was only a step on the
+    way), and never more than fits in one Telegram message."""
+    if ctx.confirmations:
+        return []
+    tables: list[str] = []
+    for table in ctx.tables:
+        if sum(len(t) for t in tables) + len(table) <= _MAX_TABLE_CHARS:
+            tables.append(table)
+    return tables
 
 
 async def _recent_history(session: AsyncSession, user_id: UUID) -> str:
@@ -69,7 +91,7 @@ async def answer_chat(session: AsyncSession, provider: LLMProvider, user_id: UUI
         provider=provider,
         ctx=ctx,
         trigger="chat",
-        system=chat_system(local_today().isoformat()),
+        system=chat_system(local_today()),
         goal=goal,
         tools=CHAT_TOOLS,
     )
@@ -85,11 +107,17 @@ async def answer_chat(session: AsyncSession, provider: LLMProvider, user_id: UUI
     else:
         reply = "Sorry, I'm not sure how to help with that."
 
+    tables = _tables_to_show(ctx) if result.status == "done" else []
+    # Remember the tables too, so "what was the second one?" works.
+    remembered = "\n\n".join([reply, *tables])
+
     # Explicit timestamps so the reply always sorts after the question.
     now = datetime.now(UTC)
     session.add(ConversationMessage(user_id=user_id, role="user", text=text, created_at=now))
     session.add(
-        ConversationMessage(user_id=user_id, role="assistant", text=reply, created_at=now + timedelta(milliseconds=1))
+        ConversationMessage(
+            user_id=user_id, role="assistant", text=remembered, created_at=now + timedelta(milliseconds=1)
+        )
     )
     await session.commit()
-    return ChatReply(text=reply, confirmations=ctx.confirmations)
+    return ChatReply(text=reply, confirmations=ctx.confirmations, tables=tables)

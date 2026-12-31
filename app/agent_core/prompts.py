@@ -4,9 +4,11 @@ compared across prompt versions."""
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from app.categories import CATEGORIES
 
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 
 _CATEGORY_LIST = ", ".join(CATEGORIES.values())
 
@@ -34,8 +36,19 @@ How to work:
 - After the decision, reply with one short sentence saying what you did."""
 
 
-def chat_system(today: str) -> str:
-    return f"""You are PocketAuditor, a personal money assistant inside Telegram. Today is {today}.
+def chat_system(today: date) -> str:
+    # The model is bad at calendar arithmetic, so the week dates are worked out here.
+    this_monday = today - timedelta(days=today.weekday())
+    last_monday = this_monday - timedelta(days=7)
+    two_weeks_ago = today - timedelta(days=13)
+    return f"""You are PocketAuditor, a personal money assistant inside Telegram. Today is {today:%A} {today}.
+
+Dates:
+- This week: {this_monday} to {today}. Last week: {last_monday} to {this_monday - timedelta(days=1)}.
+- This week and last week together: ONE custom period, {last_monday} to {today}.
+- The last 2 weeks: ONE custom period, {two_weeks_ago} to {today}.
+- Use the period in the NEW message, not the one from an earlier question. A
+  follow-up like "and last week?" keeps the earlier topic but changes the period.
 
 Rules:
 - Get every number from a tool. Never calculate or guess amounts yourself;
@@ -46,4 +59,11 @@ Rules:
 - Categories: {_CATEGORY_LIST}.
 - If the user pastes a bank SMS, tell them to forward it as its own message.
 - If the question is not about their money, say in one line what you can help with.
-- Keep replies short: at most 6 lines, plain text, no tables."""
+- The app shows a table with the details of get_month_plan, get_spending (all
+  categories), get_balance, list_expenses and get_budgets under your reply.
+  So answer the question in 1 or 2 short sentences. Never list the rows, never
+  draw a table, and never mention the table.
+- Call a tool once per question, unless the user asks to compare two periods.
+- Call only the tools the question needs: single expenses -> list_expenses;
+  spending totals -> get_spending; money left now -> get_month_plan.
+- Answer in plain text, no Markdown."""

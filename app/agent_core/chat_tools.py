@@ -16,14 +16,23 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
+from app.agent_core.tables import (
+    balance_table,
+    budgets_table,
+    expenses_table,
+    month_plan_table,
+    period_label,
+    spending_table,
+)
 from app.agent_core.tools import CATEGORY_NAMES, NoArgs, Tool, ToolContext
 from app.budgets import get_budget_statuses
-from app.categories import normalize_category
+from app.categories import SAVINGS_CATEGORY, is_savings_category, normalize_category
 from app.models import Expense, PendingAction
 from app.month_plan import get_month_plan
-from app.query import run_query
+from app.query import resolve_date_range, run_query
 from app.salary import get_salary_profile
 from app.schemas import QueryIntent
+from app.timeutil import local_today
 
 DateRange = Literal["today", "this_week", "last_week", "this_month", "last_month", "custom"]
 
@@ -36,6 +45,27 @@ class PeriodArgs(BaseModel):
 
 class SpendingArgs(PeriodArgs):
     category: str | None = Field(default=None, description=f"One of: {', '.join(CATEGORY_NAMES)} — or null for all")
+
+
+class ListExpensesArgs(BaseModel):
+    date_range: DateRange | None = Field(
+        default=None, description="Which period. Null = any date: use null for 'my last 5 spends' with no period."
+    )
+    custom_start: date | None = Field(default=None, description="First day, only for custom")
+    custom_end: date | None = Field(default=None, description="Last day, only for custom")
+    category: str | None = Field(
+        default=None,
+        description=f"One of: {', '.join(CATEGORY_NAMES)} — or null for all spending. "
+        "Savings transfers are listed only with category Savings.",
+    )
+    sort_by: Literal["newest", "oldest", "biggest"] = "newest"
+    limit: int = Field(default=30, ge=1, le=30, description="How many. 'last 5' = 5. For 'all', use 30.")
+
+
+def _show_table(ctx: ToolContext, table: str) -> None:
+    """Show this table under the answer (once, even if a tool is called twice)."""
+    if table not in ctx.tables:
+        ctx.tables.append(table)
 
 
 def _intent(args: PeriodArgs, aggregation: Literal["sum", "net"], category: str | None) -> QueryIntent:
@@ -55,6 +85,7 @@ def _intent(args: PeriodArgs, aggregation: Literal["sum", "net"], category: str 
 
 async def get_month_plan_tool(ctx: ToolContext, args: NoArgs) -> dict:
     plan = await get_month_plan(ctx.session, ctx.user_id)
+    _show_table(ctx, month_plan_table(plan))
     return {
         "salary": str(plan.salary),
         "other_income": str(plan.other_income),
@@ -71,20 +102,37 @@ async def get_month_plan_tool(ctx: ToolContext, args: NoArgs) -> dict:
 
 
 async def get_spending(ctx: ToolContext, args: SpendingArgs) -> dict:
+    """One category: its total. All categories: the total and a table per
+    category. Money moved to savings is not spending, so it is kept apart."""
     category = normalize_category(args.category) if args.category else None
     result = await run_query(ctx.session, ctx.user_id, _intent(args, "sum", category))
-    return {
-        "from": result.start.isoformat(),
-        "to": result.end.isoformat(),
-        "category": category or "all",
-        "total_spent": str(result.total),
-        "number_of_expenses": result.count,
-        "summary": result.as_message(),
+    facts: dict = {"from": result.start.isoformat(), "to": result.end.isoformat(), "category": category or "all"}
+    if category:
+        return facts | {"total_spent": str(result.total), "number_of_expenses": result.count}
+
+    query = (
+        select(Expense.category, func.sum(Expense.amount), func.count())
+        .where(Expense.user_id == ctx.user_id, Expense.txn_date >= result.start, Expense.txn_date <= result.end)
+        .group_by(Expense.category)
+        .order_by(func.sum(Expense.amount).desc(), Expense.category)
+    )
+    rows = (await ctx.session.execute(query)).all()
+    spending = [(name, Decimal(str(amount))) for name, amount, _ in rows if not is_savings_category(name)]
+    total = sum((amount for _, amount in spending), Decimal("0"))
+    moved = sum((Decimal(str(amount)) for name, amount, _ in rows if is_savings_category(name)), Decimal("0"))
+    if spending:
+        _show_table(ctx, spending_table(period_label(result.start, result.end), spending, total))
+    return facts | {
+        "total_spent": str(total),
+        "number_of_expenses": sum(count for name, _, count in rows if not is_savings_category(name)),
+        "moved_to_savings_not_counted": str(moved),
+        "by_category": [{"category": name, "spent": str(amount)} for name, amount in spending],
     }
 
 
 async def get_balance(ctx: ToolContext, args: PeriodArgs) -> dict:
     result = await run_query(ctx.session, ctx.user_id, _intent(args, "net", None))
+    _show_table(ctx, balance_table(result))
     return {
         "from": result.start.isoformat(),
         "to": result.end.isoformat(),
@@ -96,20 +144,35 @@ async def get_balance(ctx: ToolContext, args: PeriodArgs) -> dict:
     }
 
 
-async def list_expenses(ctx: ToolContext, args: SpendingArgs) -> dict:
-    """The 15 most recent expenses in the period (with ids, so the model can
-    propose recategorizing one)."""
-    result = await run_query(ctx.session, ctx.user_id, _intent(args, "sum", None))
-    query = (
-        select(Expense)
-        .where(Expense.user_id == ctx.user_id, Expense.txn_date >= result.start, Expense.txn_date <= result.end)
-        .order_by(Expense.txn_date.desc())
-        .limit(15)
-    )
+async def list_expenses(ctx: ToolContext, args: ListExpensesArgs) -> dict:
+    """Single expenses, in order (with ids, so the model can propose
+    recategorizing one)."""
+    query = select(Expense).where(Expense.user_id == ctx.user_id)
+    period_text = "any date"
+    if args.date_range is None:
+        query = query.where(Expense.txn_date <= local_today())
+    else:
+        period = PeriodArgs(date_range=args.date_range, custom_start=args.custom_start, custom_end=args.custom_end)
+        start, end = resolve_date_range(_intent(period, "sum", None), local_today())
+        period_text = period_label(start, end)
+        query = query.where(Expense.txn_date >= start, Expense.txn_date <= end)
     category = normalize_category(args.category) if args.category else None
     if category:
         query = query.where(func.lower(Expense.category) == category.lower())
-    expenses = (await ctx.session.execute(query)).scalars().all()
+    else:
+        query = query.where(func.lower(Expense.category) != SAVINGS_CATEGORY.lower())
+
+    total_count = (await ctx.session.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
+    if args.sort_by == "biggest":
+        query = query.order_by(Expense.amount.desc(), Expense.txn_date.desc(), Expense.id)
+    elif args.sort_by == "oldest":
+        query = query.order_by(Expense.txn_date, Expense.created_at, Expense.id)
+    else:
+        query = query.order_by(Expense.txn_date.desc(), Expense.created_at.desc(), Expense.id)
+    expenses = list((await ctx.session.execute(query.limit(args.limit))).scalars().all())
+
+    if expenses:
+        _show_table(ctx, expenses_table(expenses, total_count, period_text))
     items = []
     for expense in expenses:
         ctx.seen_expense_ids.add(str(expense.id))
@@ -123,11 +186,18 @@ async def list_expenses(ctx: ToolContext, args: SpendingArgs) -> dict:
                 "notes": expense.notes,
             }
         )
-    return {"expenses": items}
+    return {
+        "expenses": items,
+        "shown": len(items),
+        "total_matching": total_count,
+        "total_amount_shown": str(sum((e.amount for e in expenses), Decimal("0"))),
+    }
 
 
 async def get_budgets(ctx: ToolContext, args: NoArgs) -> dict:
     statuses = await get_budget_statuses(ctx.session, ctx.user_id)
+    if statuses:
+        _show_table(ctx, budgets_table(statuses))
     return {
         "budgets": [
             {"category": s.category, "monthly_limit": str(s.monthly_limit), "spent_this_month": str(s.spent)}
@@ -237,9 +307,11 @@ CHAT_TOOLS = [
         NoArgs,
         get_month_plan_tool,
     ),
-    _read_tool("get_spending", "Total spent in a period, optionally for one category.", SpendingArgs, get_spending),
+    _read_tool(
+        "get_spending", "Total spent in a period: per category, or for one category.", SpendingArgs, get_spending
+    ),
     _read_tool("get_balance", "Income minus spending for a period ('how much is left').", PeriodArgs, get_balance),
-    _read_tool("list_expenses", "The most recent expenses in a period, with their ids.", SpendingArgs, list_expenses),
+    _read_tool("list_expenses", "A list of single expenses, with their ids.", ListExpensesArgs, list_expenses),
     _read_tool("get_budgets", "Monthly budgets and this month's spend per category.", NoArgs, get_budgets),
     _read_tool("get_salary_settings", "Expected salary, optional savings goal, payday.", NoArgs, get_salary_settings),
     _write_tool("set_budget", "Set a monthly budget for a category.", SetBudgetArgs),

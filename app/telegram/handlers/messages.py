@@ -9,6 +9,7 @@ from datetime import date
 from decimal import Decimal
 
 from telegram import Update
+from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
 from app.agent_core.chat import answer_chat
@@ -46,7 +47,10 @@ async def answer_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         user = await _get_or_create_user(session, chat_id)
         reply = await answer_chat(session, provider, user.id, text)
 
-    await update.message.reply_text(reply.text)
+    if reply.tables:
+        await update.message.reply_text(reply.as_html(), parse_mode=ParseMode.HTML)
+    else:
+        await update.message.reply_text(reply.text)
     for action in reply.confirmations:
         await send_confirmation(context.bot, chat_id, action)
 
